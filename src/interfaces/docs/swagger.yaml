@@ -1,0 +1,285 @@
+openapi: 3.0.3
+info:
+  title: Viral Clips API - Core
+  version: 1.0.0
+  description: >
+    API para el acortador de clips virales con subida directa a Azure Blob Storage mediante SAS URLs, procesamiento con IA (Groq) + FFmpeg y descarga firmada temporal. El registro de usuarios se incorporará en una fase posterior.
+
+servers:
+  - url: http://localhost:3000/api/v1
+    description: Servidor local de desarrollo
+
+tags:
+  - name: Health
+    description: Estado del servicio
+  - name: Uploads
+    description: Generación de firmas SAS para subida directa a Azure Blob Storage
+  - name: Clips
+    description: Validación del blob, procesamiento con IA/FFmpeg y firma de descarga
+
+paths:
+  /health:
+    get:
+      tags:
+        - Health
+      summary: Verificar que el servicio está activo
+      operationId: healthCheck
+      responses:
+        '200':
+          description: Servicio operativo
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+
+  /uploads/sas:
+    post:
+      tags:
+        - Uploads
+      summary: Generar URL firmada (SAS) para subir el video original
+      description: >
+        Devuelve una SAS URL de escritura temporal en Azure Blob Storage para que el frontend suba el archivo directamente sin saturar el backend.
+      operationId: generateUploadSas
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UploadSasRequest'
+      responses:
+        '200':
+          description: Firma SAS de subida generada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UploadSasResponse'
+        '400':
+          description: Nombre de archivo o tipo MIME no permitido
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /clips/process:
+    post:
+      tags:
+        - Clips
+      summary: Validar video subido, detectar momentos virales y generar clips
+      description: >
+        Verifica que el blob exista en Azure Blob Storage y tenga contenido (> 0 bytes), extrae el audio, detecta timestamps virales con IA gratuita, recorta con FFmpeg, sube los clips resultantes y retorna sus URLs firmadas de descarga.
+      operationId: processVideoClips
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProcessClipsRequest'
+      responses:
+        '200':
+          description: Clips generados y subidos exitosamente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProcessClipsResponse'
+        '400':
+          description: Parámetros inválidos o el blob en Azure está vacío (0 bytes)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: El blob indicado no existe en Azure Blob Storage
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '502':
+          description: Error al comunicarse con el proveedor de IA o Azure Storage
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /clips/download-sas:
+    get:
+      tags:
+        - Clips
+      summary: Obtener o renovar una URL firmada (SAS) de descarga para un clip
+      description: Genera una URL temporal con permiso de solo lectura (r) para descargar un clip existente.
+      operationId: getClipDownloadSas
+      parameters:
+        - name: clipBlobName
+          in: query
+          required: true
+          description: Ruta/nombre del blob del clip dentro del contenedor de salida
+          schema:
+            type: string
+            example: clips/usr_123/vid_456/clip_1.mp4
+        - name: expiresInMinutes
+          in: query
+          required: false
+          description: Tiempo de validez de la firma en minutos (por defecto 60)
+          schema:
+            type: integer
+            minimum: 5
+            maximum: 1440
+            default: 60
+      responses:
+        '200':
+          description: URL firmada de descarga generada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DownloadSasResponse'
+        '404':
+          description: El clip solicitado no existe en el contenedor
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+components:
+  schemas:
+    
+    UploadSasRequest:
+      type: object
+      required:
+        - fileName
+        - contentType
+      properties:
+        userId:
+          type: string
+          format: uuid
+          nullable: true
+          description: ID opcional del usuario registrado para organizar carpetas en Blob Storage
+          example: 550e8400-e29b-41d4-a716-446655440000
+        fileName:
+          type: string
+          example: podcast-episodio-12.mp4
+        contentType:
+          type: string
+          enum:
+            - video/mp4
+            - video/quicktime
+            - video/webm
+          example: video/mp4
+
+    UploadSasResponse:
+      type: object
+      properties:
+        uploadUrl:
+          type: string
+          format: uri
+          description: URL completa con SAS Token (permisos cw) para ejecutar PUT desde frontend
+          example: https://micuenta.blob.core.windows.net/raw-videos/550e8400/1732789000-podcast.mp4?sv=2024-11-04&sp=cw&sig=...
+        blobName:
+          type: string
+          description: Identificador interno del blob que luego se enviará a /clips/process
+          example: 550e8400/1732789000-podcast.mp4
+        containerName:
+          type: string
+          example: raw-videos
+        expiresAt:
+          type: string
+          format: date-time
+          example: 2026-11-28T10:30:00Z
+
+    ProcessClipsRequest:
+      type: object
+      required:
+        - blobName
+      properties:
+        blobName:
+          type: string
+          description: Ruta del blob subida previamente mediante /uploads/sas
+          example: 550e8400/1732789000-podcast.mp4
+        userId:
+          type: string
+          format: uuid
+          nullable: true
+          example: 550e8400-e29b-41d4-a716-446655440000
+        maxClips:
+          type: integer
+          minimum: 1
+          maximum: 5
+          default: 3
+          description: Cantidad máxima de clips virales a extraer
+        clipDurationSeconds:
+          type: integer
+          minimum: 15
+          maximum: 90
+          default: 30
+          description: Duración objetivo aproximada por cada clip en segundos
+
+    GeneratedClipItem:
+      type: object
+      properties:
+        clipId:
+          type: string
+          example: clip_1
+        title:
+          type: string
+          example: El secreto para desplegar en Azure sin errores
+        startSeconds:
+          type: number
+          format: float
+          example: 45.2
+        endSeconds:
+          type: number
+          format: float
+          example: 76.0
+        clipBlobName:
+          type: string
+          example: 550e8400/1732789000-podcast/clip_1.mp4
+        downloadUrl:
+          type: string
+          format: uri
+          description: URL firmada con SAS Token de solo lectura (r) para descarga directa
+          example: https://micuenta.blob.core.windows.net/viral-clips/550e8400/1732789000-podcast/clip_1.mp4?sv=2024-11-04&sp=r&sig=...
+        expiresAt:
+          type: string
+          format: date-time
+          example: 2026-11-28T11:30:00Z
+
+    ProcessClipsResponse:
+      type: object
+      properties:
+        sourceBlobName:
+          type: string
+          example: 550e8400/1732789000-podcast.mp4
+        totalClips:
+          type: integer
+          example: 3
+        clips:
+          type: array
+          items:
+            $ref: '#/components/schemas/GeneratedClipItem'
+
+    DownloadSasResponse:
+      type: object
+      properties:
+        clipBlobName:
+          type: string
+          example: 550e8400/1732789000-podcast/clip_1.mp4
+        downloadUrl:
+          type: string
+          format: uri
+          example: https://micuenta.blob.core.windows.net/viral-clips/550e8400/1732789000-podcast/clip_1.mp4?sv=2024-11-04&sp=r&sig=...
+        expiresAt:
+          type: string
+          format: date-time
+          example: 2026-11-28T11:30:00Z
+
+    ErrorResponse:
+      type: object
+      properties:
+        code:
+          type: string
+          example: BLOB_EMPTY_OR_NOT_FOUND
+        message:
+          type: string
+          example: El archivo indicado en blobName no existe o tiene 0 bytes en Azure Blob Storage.
