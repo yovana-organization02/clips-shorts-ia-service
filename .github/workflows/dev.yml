@@ -11,4 +11,5 @@ jobs:
       node-version: '24'
       acr-login-server: clipsshortsacr01.azurecr.io
       image-name: clips-shorts-ia-service
+      environment: 'dev'
     secrets: inherit
