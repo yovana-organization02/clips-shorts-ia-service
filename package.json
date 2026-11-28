@@ -2,31 +2,34 @@
   "name": "viral-clips-backend",
   "version": "0.1.0",
   "description": "Backend para acortar videos en clips virales usando Azure Blob Storage (SAS), Groq (Whisper + LLM) y FFmpeg.",
-  "main": "src/server.js",
+  "main": "dist/server.js",
   "private": true,
   "engines": {
     "node": ">=20.12.0"
   },
   "scripts": {
-    "start": "node src/server.js",
-    "dev": "node --watch src/server.js",
+    "build": "tsc -p tsconfig.build.json && node scripts/copy-assets.js",
+    "start": "node dist/server.js",
+    "dev": "tsx watch src/server.ts",
+    "typecheck": "tsc --noEmit",
     "test": "jest",
-    "test:unit": "jest tests/unit",
-    "test:integration": "jest tests/integration",
     "test:coverage": "jest --coverage",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "prisma:deploy": "prisma migrate deploy"
   },
   "jest": {
+    "preset": "ts-jest",
     "testEnvironment": "node",
     "roots": [
-      "<rootDir>/tests"
+      "<rootDir>/src"
+    ],
+    "testMatch": [
+      "**/test/**/*.test.ts"
     ],
     "collectCoverageFrom": [
-      "src/**/*.js",
-      "!src/server.js",
-      "!src/infrastructure/db/prismaClient.js"
+      "src/application/**/*.ts",
+      "!src/application/**/test/**"
     ],
     "coverageDirectory": "coverage",
     "coverageReporters": [
@@ -52,9 +55,16 @@
     "yaml": "2.9.1"
   },
   "devDependencies": {
+    "@types/cors": "2.8.19",
+    "@types/express": "5.0.6",
+    "@types/jest": "30.0.0",
+    "@types/node": "24.19.4",
+    "@types/swagger-ui-express": "4.1.8",
     "jest": "30.5.2",
     "prisma": "6.19.3",
-    "supertest": "7.3.2"
+    "ts-jest": "29.4.15",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3"
   },
   "allowScripts": {
     "prisma@6.19.3": true,
