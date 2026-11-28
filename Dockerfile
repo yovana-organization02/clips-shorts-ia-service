@@ -14,6 +14,7 @@ COPY prisma ./prisma
 COPY src ./src
 
 RUN npx prisma generate \
+    && npm run typecheck \
     && npm run build \
     && npm prune --omit=dev
 
